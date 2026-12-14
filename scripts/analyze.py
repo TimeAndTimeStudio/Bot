@@ -74,8 +74,11 @@ check(
     any(e.get("cmd") == "duel open" for e in evs(A, "command")),
 )
 check(
-    f"C3 B sent 'duel accept {name_a}'",
-    any(e.get("cmd") == f"duel accept {name_a}" for e in evs(B, "command")),
+    f"C3 B sent 'duel a {name_a}'",
+    any(
+        e.get("cmd") in (f"duel a {name_a}", f"duel accept {name_a}")
+        for e in evs(B, "command")
+    ),
 )
 
 # C4: arena teleport — same block, yaw 180 apart
