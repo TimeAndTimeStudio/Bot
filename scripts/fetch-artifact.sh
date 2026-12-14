@@ -27,14 +27,16 @@ api() {
   curl -fsSL -H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.github+json" "$@"
 }
 
-echo "[fetch] finding the latest run of $REPO@$BRANCH"
-run_id=""
-for _ in $(seq 1 60); do
-  page=$(api "https://api.github.com/repos/$REPO/actions/runs?branch=$BRANCH&per_page=1")
-  run_id=$(echo "$page" | python3 -c 'import sys,json;d=json.load(sys.stdin);r=d.get("workflow_runs") or [];print(r[0]["id"] if r else "")')
-  [ -n "$run_id" ] && break
-  sleep 5
-done
+run_id="${RUN_ID:-}"
+if [ -z "$run_id" ]; then
+  echo "[fetch] finding the latest run of $REPO@$BRANCH"
+  for _ in $(seq 1 60); do
+    page=$(api "https://api.github.com/repos/$REPO/actions/runs?branch=$BRANCH&per_page=1")
+    run_id=$(echo "$page" | python3 -c 'import sys,json;d=json.load(sys.stdin);r=d.get("workflow_runs") or [];print(r[0]["id"] if r else "")')
+    [ -n "$run_id" ] && break
+    sleep 5
+  done
+fi
 [ -n "$run_id" ] || { echo "[fetch] no workflow run found" >&2; exit 1; }
 echo "[fetch] run $run_id"
 
@@ -58,7 +60,7 @@ art_url=$(api "https://api.github.com/repos/$REPO/actions/runs/$run_id/artifacts
 tmp="$(mktemp -d)"
 echo "[fetch] downloading artifact"
 curl -fsSL -H "Authorization: Bearer $TOKEN" -o "$tmp/artifact.zip" "$art_url"
-unzip -o -q "$tmp/artifact.zip" -d "$tmp/out"
+python3 -c 'import zipfile,sys; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])' "$tmp/artifact.zip" "$tmp/out"
 
 mkdir -p "$(dirname "$OUT")"
 bin="$(find "$tmp/out" -type f -name 'duel-bot' | head -n1)"

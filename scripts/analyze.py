@@ -9,6 +9,8 @@ import os
 import sys
 
 logdir = sys.argv[1] if len(sys.argv) > 1 else "logs"
+name_a = sys.argv[2] if len(sys.argv) > 2 else "duelbot1"
+name_b = sys.argv[3] if len(sys.argv) > 3 else "duelbot2"
 
 
 def load(path):
@@ -27,8 +29,8 @@ def load(path):
     return events
 
 
-A = load(os.path.join(logdir, "DuelBot1.jsonl"))
-B = load(os.path.join(logdir, "DuelBot2.jsonl"))
+A = load(os.path.join(logdir, f"{name_a}.jsonl"))
+B = load(os.path.join(logdir, f"{name_b}.jsonl"))
 
 results = []
 
@@ -72,8 +74,8 @@ check(
     any(e.get("cmd") == "duel open" for e in evs(A, "command")),
 )
 check(
-    "C3 B sent 'duel accept DuelBot1'",
-    any(e.get("cmd") == "duel accept DuelBot1" for e in evs(B, "command")),
+    f"C3 B sent 'duel accept {name_a}'",
+    any(e.get("cmd") == f"duel accept {name_a}" for e in evs(B, "command")),
 )
 
 # C4: arena teleport — same block, yaw 180 apart
@@ -120,7 +122,9 @@ if main_cmd:
         dx = e["x"] - arena[0]["x"]
         dz = e["z"] - arena[0]["z"]
         return (dx * dx + dz * dz) ** 0.5 > 32
-    warped = any(e["ms"] > m and e["ms"] < m + 3000 and far_from_arena(e) for e in evs(A, "position"))
+    # Teleport warm-up is 5s, so a real /main warp would land ~5s after the
+    # command; use a window generously longer than that.
+    warped = any(e["ms"] > m and e["ms"] < m + 9000 and far_from_arena(e) for e in evs(A, "position"))
     check("C7a /main during duel warned", warned)
     check("C7b /main did not teleport away", not warped, f"cmd@{m}")
 else:

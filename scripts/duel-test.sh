@@ -23,8 +23,8 @@ TMUX_SESSION="${TMUX_SESSION:-mc}"
 HOST="${HOST:-127.0.0.1}"
 PORT="${PORT:-5550}"
 PASSWORD="${PASSWORD:-DuelTest123!}"
-BOT_A="${BOT_A:-DuelBot1}"
-BOT_B="${BOT_B:-DuelBot2}"
+BOT_A="${BOT_A:-duelbot1}"
+BOT_B="${BOT_B:-duelbot2}"
 LOGDIR="${LOGDIR:-./logs/$(date +%Y%m%d-%H%M%S)}"
 ACCOUNTS="$MC_DIR/config/timesmp/accounts.json"
 
@@ -39,11 +39,17 @@ fi
 
 console() { tmux send-keys -t "$TMUX_SESSION" "/$1" C-m; }
 
-console_capture() {
-  # Send a command and return the console text around it.
-  tmux send-keys -t "$TMUX_SESSION" "/$1" C-m
+count_tagged_drops() { # <entity-tag> -> number of item entities carrying the tag
+  # Marker-delimited: count only the DUEL_ITEM_PRESENT lines produced after the
+  # last marker, so stale console scrollback never inflates the result.
+  local tag="$1"
+  tmux send-keys -t "$TMUX_SESSION" "/say ---DUEL-MARK---" C-m
+  sleep 0.6
+  tmux send-keys -t "$TMUX_SESSION" \
+    "/execute in timesmp:find as @e[type=item,tag=$tag] run say DUEL_ITEM_PRESENT" C-m
   sleep 1
-  tmux capture-pane -t "$TMUX_SESSION" -p -S -60
+  tmux capture-pane -t "$TMUX_SESSION" -p -S -200 \
+    | awk '/---DUEL-MARK---/{n=0;next} /DUEL_ITEM_PRESENT/{n++} END{print n+0}'
 }
 
 wait_grep() { # <file> <fixed-string> <timeout-seconds>
@@ -60,7 +66,20 @@ wait_grep() { # <file> <fixed-string> <timeout-seconds>
 echo "[duel-test] whitelisting $BOT_A / $BOT_B"
 console "whitelist add $BOT_A"
 console "whitelist add $BOT_B"
-sleep 1
+
+wait_whitelisted() { # <name> <timeout-seconds>
+  local who="$1" t="${2:-20}" i=0
+  while [ "$i" -lt $((t * 2)) ]; do
+    if [ -f "$MC_DIR/whitelist.json" ] && grep -qi "\"$who\"" "$MC_DIR/whitelist.json"; then
+      return 0
+    fi
+    sleep 0.5
+    i=$((i + 1))
+  done
+  return 1
+}
+wait_whitelisted "$BOT_A" 20 || echo "[duel-test] WARN: $BOT_A not confirmed in whitelist"
+wait_whitelisted "$BOT_B" 20 || echo "[duel-test] WARN: $BOT_B not confirmed in whitelist"
 
 [ -f "$ACCOUNTS" ] && cp "$ACCOUNTS" "$LOGDIR/accounts.before.json"
 
@@ -108,8 +127,8 @@ echo "[duel-test] killing $BOT_B from the console"
 console "kill $BOT_B"
 sleep 4
 
-ITEMS_AFTER_DEATH=$(console_capture "execute in timesmp:find as @e[type=item] run say DUEL_ITEM_PRESENT" | grep -c "DUEL_ITEM_PRESENT" || true)
-echo "[duel-test] item entities after death: $ITEMS_AFTER_DEATH"
+ITEMS_AFTER_DEATH=$(count_tagged_drops timesmp_duel_drop)
+echo "[duel-test] tagged drops after death: $ITEMS_AFTER_DEATH"
 
 echo "[duel-test] waiting for the winner's loot window to auto-finish"
 if wait_grep "$LOGDIR/$BOT_A.jsonl" 'กลับสู่ตำแหน่งก่อนการดวลแล้ว' 120; then
@@ -119,15 +138,15 @@ else
 fi
 sleep 3
 
-ITEMS_AFTER_FINISH=$(console_capture "execute in timesmp:find as @e[type=item] run say DUEL_ITEM_PRESENT" | grep -c "DUEL_ITEM_PRESENT" || true)
-echo "[duel-test] item entities after finish: $ITEMS_AFTER_FINISH"
+ITEMS_AFTER_FINISH=$(count_tagged_drops timesmp_duel_drop)
+echo "[duel-test] tagged drops after finish: $ITEMS_AFTER_FINISH"
 
 echo "[duel-test] waiting for the bots to finish"
 wait "$PID_A" 2>/dev/null
 wait "$PID_B" 2>/dev/null
 
 echo
-python3 scripts/analyze.py "$LOGDIR"
+python3 scripts/analyze.py "$LOGDIR" "$BOT_A" "$BOT_B"
 ANALYZE_RC=$?
 
 if [ "$ITEMS_AFTER_DEATH" -gt 0 ] && [ "$ITEMS_AFTER_FINISH" -eq 0 ]; then
