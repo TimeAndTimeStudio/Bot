@@ -112,9 +112,17 @@ main_cmd = next((e for e in evs(A, "command") if e.get("cmd") == "main"), None)
 if main_cmd:
     m = main_cmd["ms"]
     warned = any("กำลังดวลอยู่" in (e.get("text") or "") for e in evs(A, "chat") if e["ms"] >= m)
-    warped = any(e["ms"] > m and e["ms"] < m + 3000 for e in evs(A, "position"))
+    # A routine teleport re-send of the arena coords is fine; only a warp away
+    # from the arena means /main actually moved the player.
+    def far_from_arena(e):
+        if not arena:
+            return True
+        dx = e["x"] - arena[0]["x"]
+        dz = e["z"] - arena[0]["z"]
+        return (dx * dx + dz * dz) ** 0.5 > 32
+    warped = any(e["ms"] > m and e["ms"] < m + 3000 and far_from_arena(e) for e in evs(A, "position"))
     check("C7a /main during duel warned", warned)
-    check("C7b /main did not teleport", not warped, f"cmd@{m}")
+    check("C7b /main did not teleport away", not warped, f"cmd@{m}")
 else:
     check("C7 return-lock /main test ran", False, "no 'main' command in log")
 
