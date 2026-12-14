@@ -162,6 +162,13 @@ else:
 # C12: loser respawned
 check("C12 loser respawned", bool(evs(B, "respawn")) or bool(chats(B, "พ่ายแพ้")))
 
+# C14: a duel death must not reveal the arena location
+check(
+    "C14 duel death hides the death location",
+    not any("ตำแหน่งที่คุณเสียชีวิต" in (e.get("text") or "") for e in evs(B, "chat")),
+    "loser B",
+)
+
 print("\n=== duel-bot analysis ===")
 failed = 0
 for name, ok, detail in results:
