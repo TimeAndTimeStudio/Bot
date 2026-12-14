@@ -145,11 +145,9 @@ check(
     any(chats(A, "พ่ายแพ้")) and any(chats(A, "ชนะ")) and any(chats(A, "60")),
 )
 
-# C10: winner auto-warp and duel end
-check("C10a winner warped back automatically", bool(chats(A, "กลับสู่ตำแหน่งก่อนการดวลแล้ว")))
-check("C10b both heard duel ended", bool(chats(A, "การดวลจบลงแล้ว")) and bool(chats(B, "การดวลจบลงแล้ว")))
-
-# C11: winner is back near the pre-duel position
+# C10/C11: winner is back near the pre-duel position. The server no longer
+# announces the warp (and no longer broadcasts "duel ended"), so read the
+# position log instead.
 apos = evs(A, "position")
 if apos and arena:
     spawn = apos[0]
@@ -158,8 +156,10 @@ if apos and arena:
     back = dist < 8 and not (
         abs(final["x"] - arena[0]["x"]) < 1 and abs(final["z"] - arena[0]["z"]) < 1
     )
+    check("C10a winner warped back automatically", back, f"dist={dist:.1f}")
     check("C11 winner returned to pre-duel spot", back, f"dist={dist:.1f}")
 else:
+    check("C10a winner warped back automatically", False, "no positions")
     check("C11 winner returned to pre-duel spot", False, "no positions")
 
 # C12: loser respawned

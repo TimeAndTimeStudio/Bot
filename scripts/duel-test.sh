@@ -130,13 +130,8 @@ sleep 4
 ITEMS_AFTER_DEATH=$(count_tagged_drops timesmp_duel_drop)
 echo "[duel-test] tagged drops after death: $ITEMS_AFTER_DEATH"
 
-echo "[duel-test] waiting for the winner's loot window to auto-finish"
-if wait_grep "$LOGDIR/$BOT_A.jsonl" 'กลับสู่ตำแหน่งก่อนการดวลแล้ว' 120; then
-  echo "[duel-test] winner warped back"
-else
-  echo "[duel-test] WARN: auto-warp message not seen"
-fi
-sleep 3
+echo "[duel-test] waiting out the 60s loot window to auto-finish"
+sleep 65
 
 ITEMS_AFTER_FINISH=$(count_tagged_drops timesmp_duel_drop)
 echo "[duel-test] tagged drops after finish: $ITEMS_AFTER_FINISH"
