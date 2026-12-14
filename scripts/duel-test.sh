@@ -104,7 +104,7 @@ sleep 3
 echo "[duel-test] starting $BOT_B (accepts, then dies)"
 "$BIN" --host "$HOST" --port "$PORT" --name "$BOT_B" --password "$PASSWORD" \
   --duration 175 \
-  --do "12:duel accept $BOT_A" \
+  --do "12:duel a $BOT_A" \
   > "$LOGDIR/$BOT_B.jsonl" 2> "$LOGDIR/$BOT_B.err" &
 PID_B=$!
 
