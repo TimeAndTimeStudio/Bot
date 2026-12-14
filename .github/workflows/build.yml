@@ -1,0 +1,52 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Bot
+        uses: actions/checkout@v4
+        with:
+          path: Bot
+
+      # The protocol crate lives in TML-Android; check it out as a sibling so
+      # Bot's relative path dependency resolves. Pinned so the bot keeps
+      # compiling against the protocol revision it was written for.
+      - name: Checkout TML-Android
+        uses: actions/checkout@v4
+        with:
+          repository: TimeAndTimeStudio/TML-Android
+          ref: 4cce63fb68949a76ccef7f0b312fd56a6e96b380
+          path: TML-Android
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            Bot/target
+          key: ${{ runner.os }}-${{ hashFiles('Bot/Cargo.toml') }}
+
+      - name: Build
+        working-directory: Bot
+        run: cargo build --release
+
+      - name: Strip binary
+        working-directory: Bot
+        run: strip target/release/duel-bot || true
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: duel-bot-linux
+          path: Bot/target/release/duel-bot
+          if-no-files-found: error

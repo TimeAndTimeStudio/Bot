@@ -1,0 +1,17 @@
+[package]
+name = "duel-bot"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Headless Minecraft 26.3 (protocol 777) bot used to test Time SMP's /duel system"
+
+[[bin]]
+name = "duel-bot"
+path = "src/main.rs"
+
+[dependencies]
+# The protocol/client for MC 26.3 already lives in TML-Android. The CI build
+# checks that repository out as a sibling so this relative path resolves; the
+# build runs on GitHub Actions only.
+horizon-protocol = { path = "../TML-Android/crates/horizon-protocol" }
+horizon-world = { path = "../TML-Android/crates/horizon-world" }
