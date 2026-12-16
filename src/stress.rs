@@ -21,7 +21,7 @@ use std::time::Instant;
 
 use horizon_protocol::{
     connection::Connection,
-    packets::play::{self, Empty},
+    packets::play,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -208,7 +208,7 @@ impl Stress {
     fn vehicle_packet(&mut self) -> play::Serverbound {
         // A fixed 30-block step every packet: far past antiCheatVehicleMaxStep.
         let step = (self.seq % 2) as f64 * 30.0;
-        play::Serverbound::MoveVehicleRequest(play::MoveVehicleRequest {
+        play::Serverbound::MoveVehicle(play::MoveVehicleRequest {
             position: [self.pos[0] + step, self.pos[1], self.pos[2]],
             yaw: 0.0,
             pitch: 0.0,
@@ -278,11 +278,4 @@ fn clamp_burst(due: &mut u32) {
     if *due > 5000 {
         *due = 5000;
     }
-}
-
-/// Send one keep-alive-shaped packet, used by the driver to prove the
-/// connection is still alive after a rate test.
-pub fn ping(conn: &mut Connection) -> Result<(), Box<dyn std::error::Error>> {
-    conn.send(&play::Serverbound::ClientTickEnd(Empty).encode())?;
-    Ok(())
 }
