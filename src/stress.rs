@@ -21,7 +21,7 @@ use std::time::Instant;
 
 use horizon_protocol::{
     connection::Connection,
-    packets::play,
+    packets::{play, Empty},
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -88,6 +88,10 @@ pub struct Stress {
     seq: i32,
     /// Fractional packet accumulator; keeps the rate exact at any loop speed.
     acc: f64,
+    /// Fractional tick accumulator for the tick-gated modes.
+    tick_acc: f64,
+    /// Packets already written in the current client tick (timer mode).
+    in_tick: u32,
     last: Instant,
     /// Current sub-mode and the time it was entered (Mode::All rotation).
     current: Mode,
@@ -107,6 +111,8 @@ impl Stress {
             attack_id,
             seq: 0,
             acc: 0.0,
+            tick_acc: 0.0,
+            in_tick: 0,
             last: Instant::now(),
             current: if mode == Mode::All { ALL_ORDER[0] } else { mode },
             phase_start: Instant::now(),
@@ -124,14 +130,35 @@ impl Stress {
     pub fn warm_up(&mut self) {
         self.last = Instant::now();
         self.acc = 0.0;
+        self.tick_acc = 0.0;
     }
 
     pub fn sent(&self) -> u64 {
         self.sent
     }
 
-    /// Sends whatever the elapsed time has earned. Returns the number of
-    /// packets written so the caller can bound its own logging.
+    /// Whether the mode's packets are gated behind `ClientTickEnd`. Vanilla
+    /// buffers them and rejects a burst that arrives inside one tick, so a rate
+    /// test has to send them at a tick cadence or it never reaches the check.
+    fn tick_gated(mode: Mode) -> bool {
+        matches!(
+            mode,
+            Mode::Timer | Mode::Aim | Mode::Reach | Mode::Place | Mode::Vehicle
+        )
+    }
+
+    /// Sends whatever the elapsed time has earned.
+    ///
+    /// Gated modes run on a real 20 TPS cadence: each tick carries
+    /// `rate / 20` packets and closes with one `ClientTickEnd`, so "rate 200"
+    /// means ten movement packets per tick — a 10x timer, which is the shape
+    /// the Timer check is built to see. Ungated modes (interact,
+    /// container clicks) go out at the raw rate because nothing buffers them.
+    ///
+    /// Two separate accumulators, because the two units are not
+    /// interchangeable: a packet budget would let a 60/s run fire three ticks
+    /// in one 50 ms slice, which vanilla rejects as an invalid movement burst
+    /// before any anti-cheat check gets to look at it.
     pub fn tick(&mut self, conn: &mut Connection) -> Result<u64, Box<dyn std::error::Error>> {
         if self.mode == Mode::None {
             return Ok(0);
@@ -144,54 +171,93 @@ impl Stress {
             self.current = ALL_ORDER[(i + 1) % ALL_ORDER.len()];
             self.phase_start = Instant::now();
             self.acc = 0.0;
+            self.tick_acc = 0.0;
         }
 
         let elapsed = self.last.elapsed().as_secs_f64();
         self.last = Instant::now();
-        // Cap one tick's burst: a stalled loop must not dump a million packets
-        // and turn a rate test into a crash test.
+        let mode = self.current;
+        let mut sent = 0u64;
+
+        if Self::tick_gated(mode) {
+            // Cap at 4 ticks of backlog: a stalled read must not replay a
+            // whole second of ticks at once.
+            self.tick_acc = (self.tick_acc + elapsed * TICKS_PER_SECOND as f64).min(4.0);
+            let mut ticks = self.tick_acc.floor() as u32;
+            self.tick_acc -= ticks as f64;
+            clamp_burst(&mut ticks);
+            let per_tick = (self.rate / TICKS_PER_SECOND).max(1);
+            for _ in 0..ticks {
+                self.in_tick = 0;
+                for _ in 0..per_tick {
+                    self.in_tick += 1;
+                    self.seq = self.seq.wrapping_add(1);
+                    let packet = self.packet_for(mode);
+                    conn.send(&packet.encode())?;
+                    self.sent += 1;
+                    sent += 1;
+                }
+                conn.send(&play::Serverbound::ClientTickEnd(Empty).encode())?;
+            }
+            return Ok(sent);
+        }
+
         self.acc = (self.acc + elapsed * self.rate as f64).min(self.rate as f64 * 2.0);
         let mut due = self.acc.floor() as u32;
         self.acc -= due as f64;
         clamp_burst(&mut due);
-        if due == 0 {
-            return Ok(0);
-        }
-
-        let mode = self.current;
         for _ in 0..due {
             self.seq = self.seq.wrapping_add(1);
-            let packet = match mode {
-                Mode::Timer => self.move_packet(),
-                Mode::Flood => self.flood_packet(),
-                Mode::Vehicle => self.vehicle_packet(),
-                Mode::Aim => self.aim_packet(),
-                Mode::Swap => self.swap_packet(),
-                Mode::Reach => play::Serverbound::Attack(play::Attack {
-                    id: self.attack_id,
-                }),
-                Mode::Place => self.place_packet(),
-                Mode::None | Mode::All => unreachable!(),
-            };
+            let packet = self.packet_for(mode);
             conn.send(&packet.encode())?;
             self.sent += 1;
+            sent += 1;
         }
-        Ok(due as u64)
+        Ok(sent)
+    }
+
+    fn packet_for(&mut self, mode: Mode) -> play::Serverbound {
+        match mode {
+            Mode::Timer => self.move_packet(),
+            Mode::Flood => self.flood_packet(),
+            Mode::Vehicle => self.vehicle_packet(),
+            Mode::Aim => self.aim_packet(),
+            Mode::Swap => self.swap_packet(),
+            Mode::Reach => play::Serverbound::Attack(play::Attack {
+                id: self.attack_id,
+            }),
+            Mode::Place => self.place_packet(),
+            Mode::None | Mode::All => unreachable!(),
+        }
     }
 
     fn move_packet(&mut self) -> play::Serverbound {
-        // A tick's worth of vertical motion so the body is not frozen while
-        // the packet rate is 10x normal: physics must still look plausible.
-        let phase = (self.seq % 40) as f64 / 40.0;
-        let y = self.pos[1] + (phase * std::f64::consts::TAU).sin() * 0.05;
-        play::Serverbound::MovePlayerPosRot(play::MovePlayerPosRot {
-            x: self.pos[0],
-            y,
-            z: self.pos[2],
-            yaw: self.seq as f32 * 0.7,
-            pitch: 0.0,
-            flags: 1,
-        })
+        // A timer hack does not invent packet types: it sends more *ticks*, so
+        // every simulated tick still carries one position and one rotation.
+        // Vanilla hard-kicks a second position packet inside one real tick
+        // (`receivedPositionThisTick` -> invalid_player_movement), so the first
+        // packet of the tick carries the position and the rest are rotation
+        // only. Sending two positions per tick would test vanilla's gate, not
+        // the Timer check.
+        let yaw = self.seq as f32 * 0.7;
+        if self.in_tick <= 1 {
+            let phase = (self.seq % 40) as f64 / 40.0;
+            let y = self.pos[1] + (phase * std::f64::consts::TAU).sin() * 0.05;
+            play::Serverbound::MovePlayerPosRot(play::MovePlayerPosRot {
+                x: self.pos[0],
+                y,
+                z: self.pos[2],
+                yaw,
+                pitch: 0.0,
+                flags: 1,
+            })
+        } else {
+            play::Serverbound::MovePlayerRot(play::MovePlayerRot {
+                yaw,
+                pitch: 0.0,
+                flags: 1,
+            })
+        }
     }
 
     fn flood_packet(&mut self) -> play::Serverbound {
@@ -271,6 +337,9 @@ impl Stress {
         )
     }
 }
+
+/// Vanilla's tick rate; a gated mode divides its rate by this.
+const TICKS_PER_SECOND: u32 = 20;
 
 /// Cap one loop iteration: a stalled read must not turn a rate test into a
 /// crash test by dumping the whole backlog at once.
