@@ -26,6 +26,8 @@ use horizon_protocol::{
 };
 use horizon_world::nbt::Tag;
 
+mod stress;
+
 struct Args {
     host: String,
     port: u16,
@@ -34,6 +36,12 @@ struct Args {
     duration: u64,
     /// (seconds after spawn, chat command without the leading slash)
     actions: Vec<(u64, String)>,
+    /// Packet-shape stress mode (see stress.rs).
+    mode: stress::Mode,
+    /// Packets per second the stress mode asks for.
+    rate: u32,
+    /// Entity targeted by the reach/attack modes.
+    attack_id: i32,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -43,6 +51,9 @@ fn parse_args() -> Result<Args, String> {
     let mut password = None;
     let mut duration = 240u64;
     let mut actions = Vec::new();
+    let mut mode = stress::Mode::None;
+    let mut rate = 50u32;
+    let mut attack_id = 0i32;
     let mut it = std::env::args().skip(1);
     while let Some(arg) = it.next() {
         match arg.as_str() {
@@ -73,6 +84,25 @@ fn parse_args() -> Result<Args, String> {
                     cmd.to_string(),
                 ));
             }
+            "--mode" => {
+                let v = it.next().ok_or("--mode needs a value")?;
+                mode = stress::Mode::parse(&v)
+                    .ok_or_else(|| format!("unknown --mode {v} (none|timer|flood|vehicle|aim|swap|reach|place|all)"))?;
+            }
+            "--rate" => {
+                rate = it
+                    .next()
+                    .ok_or("--rate needs a value")?
+                    .parse()
+                    .map_err(|e| format!("bad --rate: {e}"))?
+            }
+            "--attack-id" => {
+                attack_id = it
+                    .next()
+                    .ok_or("--attack-id needs a value")?
+                    .parse()
+                    .map_err(|e| format!("bad --attack-id: {e}"))?
+            }
             other => return Err(format!("unknown argument: {other}")),
         }
     }
@@ -83,6 +113,9 @@ fn parse_args() -> Result<Args, String> {
         password: password.ok_or("--password is required")?,
         duration,
         actions,
+        mode,
+        rate,
+        attack_id,
     })
 }
 
@@ -350,6 +383,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         .map(|(s, c)| (play_start + Duration::from_secs(*s), c.clone()))
         .collect();
     let mut in_play = false;
+    // Created on the first position packet: that is the first moment the body
+    // has real coordinates, and the stress packets must claim the same spot.
+    let mut stress: Option<stress::Stress> = None;
 
     loop {
         match conn.recv() {
@@ -374,6 +410,17 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     conn.send(&play::Serverbound::Pong(p).encode())?;
                 }
                 Ok(play::Clientbound::PlayerPosition(p)) => {
+                    if stress.is_none() && args.mode != stress::Mode::None {
+                        let mut s = stress::Stress::new(
+                            args.mode,
+                            args.rate,
+                            args.attack_id,
+                            [p.position[0], p.position[1], p.position[2]],
+                        );
+                        log.emit("stress", &format!(",\"start\":\"{}\"", jesc(&s.describe())));
+                        s.warm_up();
+                        stress = Some(s);
+                    }
                     log.emit(
                         "position",
                         &format!(
@@ -477,7 +524,20 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
 
+        if let Some(s) = stress.as_mut() {
+            match s.tick(&mut conn) {
+                Ok(_) => {}
+                Err(e) => {
+                    log.emit("stress_error", &format!(",\"msg\":\"{}\"", jesc(&e.to_string())));
+                    break;
+                }
+            }
+        }
+
         if log.start.elapsed() >= Duration::from_secs(args.duration) {
+            if let Some(s) = stress.as_ref() {
+                log.emit("stress_end", &format!(",\"sent\":{}", s.sent()));
+            }
             log.emit("timeout_exit", "");
             break;
         }

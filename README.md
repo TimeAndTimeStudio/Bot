@@ -46,6 +46,39 @@ duel-bot --host 127.0.0.1 --port 5550 \
 | `--password` | account password; the bot registers on first join and logs in after |
 | `--duration` | seconds to stay connected before exiting |
 | `--do <secs>:<command>` | send a chat command `secs` after joining the world (repeatable) |
+| `--mode <name>` | packet-shape stress mode (see below; default `none`) |
+| `--rate <n>` | packets per second for the stress mode (default `50`) |
+| `--attack-id <id>` | entity id the `reach` mode attacks (the victim's `login_play` id) |
+
+### Stress modes
+
+Each mode sends exactly the packet family one anti-cheat check reads, so a run
+shows whether the check fires on hostile traffic *and* whether the server holds
+up under the rate.
+
+| mode | packets | check it exercises |
+| --- | --- | --- |
+| `timer` | `MovePlayerPosRot` at a fixed rate | `Timer` (packet rate ceiling) |
+| `flood` | `Interact` | `FloodPolicy` (kicks above 120/s × 3 windows) |
+| `vehicle` | `MoveVehicle` with a 30-block step | `VehiclePolicy` |
+| `aim` | `MovePlayerRot` with one shared rotation quantum | `AimGcd` |
+| `swap` | `ContainerClick` on armor slots 5–8 | `AutoArmor` hint |
+| `reach` | `Attack` on `--attack-id` | `Reach` / far-interaction |
+| `place` | `UseItemOn` below the feet | `FastPlace` / `Scaffold` / `Tower` |
+| `all` | every mode above, one second each | all of the above |
+
+Every mode is rate-limited by `--rate` and capped at 5000 packets per loop
+iteration, so a stalled read cannot turn a rate test into a crash test.
+
+```
+# 300 movement packets/s for 60s: Timer must fire, the server must survive
+duel-bot --name StressTimer --password 'secret123' --duration 60 \
+         --mode timer --rate 300
+
+# 400 interact packets/s: FloodPolicy must kick after 3 seconds
+duel-bot --name StressFlood --password 'secret123' --duration 60 \
+         --mode flood --rate 400
+```
 
 ## Build (GitHub Actions only)
 
