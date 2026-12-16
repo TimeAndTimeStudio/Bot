@@ -92,6 +92,10 @@ pub struct Stress {
     tick_acc: f64,
     /// Packets already written in the current client tick (timer mode).
     in_tick: u32,
+    /// Walking offset around the teleport point: the body must actually move
+    /// or the frozen/hover freecam rules fire on a headless client that has no
+    /// physics of its own.
+    offset: [f64; 2],
     last: Instant,
     /// Current sub-mode and the time it was entered (Mode::All rotation).
     current: Mode,
@@ -113,6 +117,7 @@ impl Stress {
             acc: 0.0,
             tick_acc: 0.0,
             in_tick: 0,
+            offset: [0.0, 0.0],
             last: Instant::now(),
             current: if mode == Mode::All { ALL_ORDER[0] } else { mode },
             phase_start: Instant::now(),
@@ -241,15 +246,21 @@ impl Stress {
         // the Timer check.
         let yaw = self.seq as f32 * 0.7;
         if self.in_tick <= 1 {
-            let phase = (self.seq % 40) as f64 / 40.0;
-            let y = self.pos[1] + (phase * std::f64::consts::TAU).sin() * 0.05;
+            // A headless bot has no physics, so two separate freecam rules will
+            // fire on a body that never moves: FrozenWithLivePackets (a body that
+            // stays put while packets keep coming) and Hover. Walk a small circle
+            // around the teleport point instead — the body really does move, so
+            // the run measures the packet-rate check and nothing else.
+            let t = self.seq as f64 * 0.25;
+            self.offset[0] = t.sin() * 0.20;
+            self.offset[1] = t.cos() * 0.20;
             // Never claim the ground while the body is off it: a packet that
             // says `onGround` with no support underneath is the FreecamFalseGround
             // signature, and this bot has no physics to rest on.
             play::Serverbound::MovePlayerPosRot(play::MovePlayerPosRot {
-                x: self.pos[0],
-                y,
-                z: self.pos[2],
+                x: self.pos[0] + self.offset[0],
+                y: self.pos[1],
+                z: self.pos[2] + self.offset[1],
                 yaw,
                 pitch: 0.0,
                 flags: 0,
