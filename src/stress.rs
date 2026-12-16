@@ -243,19 +243,22 @@ impl Stress {
         if self.in_tick <= 1 {
             let phase = (self.seq % 40) as f64 / 40.0;
             let y = self.pos[1] + (phase * std::f64::consts::TAU).sin() * 0.05;
+            // Never claim the ground while the body is off it: a packet that
+            // says `onGround` with no support underneath is the FreecamFalseGround
+            // signature, and this bot has no physics to rest on.
             play::Serverbound::MovePlayerPosRot(play::MovePlayerPosRot {
                 x: self.pos[0],
                 y,
                 z: self.pos[2],
                 yaw,
                 pitch: 0.0,
-                flags: 1,
+                flags: 0,
             })
         } else {
             play::Serverbound::MovePlayerRot(play::MovePlayerRot {
                 yaw,
                 pitch: 0.0,
-                flags: 1,
+                flags: 0,
             })
         }
     }
@@ -290,7 +293,7 @@ impl Stress {
         play::Serverbound::MovePlayerRot(play::MovePlayerRot {
             yaw,
             pitch: 0.0,
-            flags: 1,
+            flags: 0,
         })
     }
 
