@@ -96,6 +96,11 @@ pub struct Stress {
     /// or the frozen/hover freecam rules fire on a headless client that has no
     /// physics of its own.
     offset: [f64; 2],
+    /// Seconds after creation before any packet is sent. A world teleport
+    /// refuses movement for its whole warmup, so a run that starts with
+    /// `/find` or `/lobby` has to wait it out before stressing anything.
+    move_after: u64,
+    created: Instant,
     last: Instant,
     /// Current sub-mode and the time it was entered (Mode::All rotation).
     current: Mode,
@@ -108,7 +113,13 @@ pub struct Stress {
 }
 
 impl Stress {
-    pub fn new(mode: Mode, rate: u32, attack_id: i32, pos: [f64; 3]) -> Stress {
+    pub fn new(
+        mode: Mode,
+        rate: u32,
+        attack_id: i32,
+        pos: [f64; 3],
+        move_after: u64,
+    ) -> Stress {
         Stress {
             mode,
             rate: rate.max(1),
@@ -118,6 +129,8 @@ impl Stress {
             tick_acc: 0.0,
             in_tick: 0,
             offset: [0.0, 0.0],
+            move_after,
+            created: Instant::now(),
             last: Instant::now(),
             current: if mode == Mode::All { ALL_ORDER[0] } else { mode },
             phase_start: Instant::now(),
@@ -181,6 +194,11 @@ impl Stress {
 
         let elapsed = self.last.elapsed().as_secs_f64();
         self.last = Instant::now();
+        // A world teleport owns the body for its warmup and cancels on any
+        // movement, so stay silent until the warmup is actually over.
+        if self.created.elapsed().as_secs() < self.move_after {
+            return Ok(0);
+        }
         let mode = self.current;
         let mut sent = 0u64;
 
@@ -246,14 +264,22 @@ impl Stress {
         // the Timer check.
         let yaw = self.seq as f32 * 0.7;
         if self.in_tick <= 1 {
-            // A headless bot has no physics, so two separate freecam rules will
+            // A headless bot has no physics, so two separate freecam rules would
             // fire on a body that never moves: FrozenWithLivePackets (a body that
-            // stays put while packets keep coming) and Hover. Walk a small circle
-            // around the teleport point instead — the body really does move, so
-            // the run measures the packet-rate check and nothing else.
-            let t = self.seq as f64 * 0.25;
-            self.offset[0] = t.sin() * 0.20;
-            self.offset[1] = t.cos() * 0.20;
+            // stays put while packets keep coming) and Hover. Walk around the
+            // teleport point instead, so the run measures what it names.
+            // Walk a 12-block square: a real client covers ground, and a body
+            // that only jitters in place trips the frozen/hover freecam rules.
+            let leg = ((self.seq / 60) % 4) as usize;
+            let step = (self.seq % 60) as f64 * 0.02;
+            let (x, z) = match leg {
+                0 => (step, 0.0),
+                1 => (1.2, step),
+                2 => (1.2 - step, 1.2),
+                _ => (0.0, 1.2 - step),
+            };
+            self.offset[0] = x;
+            self.offset[1] = z;
             // Never claim the ground while the body is off it: a packet that
             // says `onGround` with no support underneath is the FreecamFalseGround
             // signature, and this bot has no physics to rest on.

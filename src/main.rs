@@ -42,6 +42,9 @@ struct Args {
     rate: u32,
     /// Entity targeted by the reach/attack modes.
     attack_id: i32,
+    /// Seconds to stay silent after the first position packet, so a world
+    /// teleport's warmup can finish before movement starts.
+    move_after: u64,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -54,6 +57,7 @@ fn parse_args() -> Result<Args, String> {
     let mut mode = stress::Mode::None;
     let mut rate = 50u32;
     let mut attack_id = 0i32;
+    let mut move_after = 0u64;
     let mut it = std::env::args().skip(1);
     while let Some(arg) = it.next() {
         match arg.as_str() {
@@ -103,6 +107,13 @@ fn parse_args() -> Result<Args, String> {
                     .parse()
                     .map_err(|e| format!("bad --attack-id: {e}"))?
             }
+            "--move-after" => {
+                move_after = it
+                    .next()
+                    .ok_or("--move-after needs a value")?
+                    .parse()
+                    .map_err(|e| format!("bad --move-after: {e}"))?
+            }
             other => return Err(format!("unknown argument: {other}")),
         }
     }
@@ -116,6 +127,7 @@ fn parse_args() -> Result<Args, String> {
         mode,
         rate,
         attack_id,
+        move_after,
     })
 }
 
@@ -416,6 +428,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                             args.rate,
                             args.attack_id,
                             [p.position[0], p.position[1], p.position[2]],
+                            args.move_after,
                         );
                         log.emit("stress", &format!(",\"start\":\"{}\"", jesc(&s.describe())));
                         s.warm_up();
